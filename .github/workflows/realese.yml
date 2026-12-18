@@ -17,7 +17,7 @@ jobs:
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.docker_akovve }}
+          username: ${{ secrets.DOCKER_AKOVVE }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
       - name: Build and push Docker image
@@ -26,7 +26,7 @@ jobs:
           context: ./server
           file: ./server/dockerfile
           push: true
-          tags: ${{ secrets.docker_akovve }}/devops-psu:latest
+          tags: ${{ secrets.DOCKER_AKOVVE }}/devops-psu:latest
 
   update-manifest:
     name: Update manifest in release branch
@@ -37,7 +37,7 @@ jobs:
 
       - name: Update image and release date
         env:
-          DOCKER_USERNAME: ${{ secrets.docker_akovve }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_AKOVVE }}
         run: |
           sed -i "s|image: .*|image: ${DOCKER_USERNAME}/devops-psu:latest|" server-k8s-manifests/devops-psu.yml
           sed -i "s|release-date: .*|release-date: \"$(date +%s)\"|" server-k8s-manifests/devops-psu.yml
