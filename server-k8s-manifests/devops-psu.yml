@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: devops-psu-server
-          image: ВАШ_DOCKERHUB_USERNAME/devops-psu:latest
+          image: akovve/devops-psu:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
