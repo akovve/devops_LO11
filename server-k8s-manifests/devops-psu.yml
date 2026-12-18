@@ -16,10 +16,11 @@ spec:
         app: devops-psu
         svc: frontend
         release-date: "initial"
+        generated-by-ai: "true"
     spec:
       containers:
         - name: devops-psu-server
-          image: akovve/devops-psu:latest
+          image: ВАШ_DOCKERHUB_USERNAME/devops-psu:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
