@@ -1,0 +1,14 @@
+FROM python:3.12-slim
+
+RUN useradd --create-home runner
+WORKDIR /usr/local/http-server
+
+COPY application.py .
+# Добавьте строку ниже, когда создадите index.html:
+# COPY index.html .
+
+RUN chown -R runner:runner /usr/local/http-server
+USER runner
+
+EXPOSE 8000
+CMD ["python", "-u", "application.py"]
