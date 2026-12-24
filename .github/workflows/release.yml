@@ -1,0 +1,112 @@
+name: Publish Docker image
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-release
+  cancel-in-progress: false
+
+jobs:
+  push_to_registry:
+    name: Push Docker image to Docker Hub
+    runs-on: ubuntu-24.04
+    outputs:
+      expected-release-ref: ${{ steps.release-ref.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Verify the Kubernetes image
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+        run: |
+          if [[ -z "$DOCKER_USERNAME" ]]; then
+            echo "::error::Docker Hub username secret is not configured"
+            exit 1
+          fi
+
+          manifest=server-k8s-manifests/devops-psu.yml
+          manifest_image=$(sed -n 's/^[[:blank:]]*image:[[:blank:]]*//p' "$manifest")
+          if [[ "$manifest_image" != "$DOCKER_USERNAME/devops-psu:latest" ]]; then
+            echo "::error file=$manifest::Manifest image does not match the Docker Hub publish target"
+            exit 1
+          fi
+
+      - name: Record the current release branch
+        id: release-ref
+        run: |
+          release_ref=$(git ls-remote --heads origin refs/heads/release)
+          release_sha=${release_ref%%$'\t'*}
+          printf 'expected=%s\n' "${release_sha:-absent}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Verify main is still current
+        run: |
+          checked_out_sha=$(git rev-parse HEAD)
+          main_ref=$(git ls-remote --heads origin refs/heads/main)
+          if [[ "$checked_out_sha" != "${main_ref%%$'\t'*}" ]]; then
+            echo "::error::Refusing to publish latest: the checked-out commit is not the current tip of main"
+            exit 1
+          fi
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/devops-psu:latest
+
+  touch-k8s-manifest:
+    needs: [push_to_registry]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Commit and push the release snapshot
+        env:
+          EXPECTED_RELEASE_REF: ${{ needs.push_to_registry.outputs.expected-release-ref }}
+        run: |
+          if [[ "$EXPECTED_RELEASE_REF" == absent ]]; then
+            expected_sha=
+          elif [[ "$EXPECTED_RELEASE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            expected_sha=$EXPECTED_RELEASE_REF
+          else
+            echo "::error::Missing or invalid expected SHA for the release branch"
+            exit 1
+          fi
+
+          manifest=server-k8s-manifests/devops-psu.yml
+          if ! grep -q '^    release-date:' "$manifest" || ! grep -q '^        release-date:' "$manifest"; then
+            echo "::error file=$manifest::Expected release-date labels on the Deployment and its pod template"
+            exit 1
+          fi
+          release_date="s$(date +%s)"
+          sed -E "s/^([[:blank:]]*release-date:).*/\1 \"$release_date\"/" "$manifest" > "$manifest.tmp"
+          mv "$manifest.tmp" "$manifest"
+          git config user.name "Release Runner"
+          git config user.email "runner@users.noreply.github.com"
+          git add "$manifest"
+          git commit -m "Release"
+          # Replace the snapshot only if release still points to the observed SHA (or is still absent).
+          git push --force-with-lease="refs/heads/release:$expected_sha" origin HEAD:refs/heads/release
